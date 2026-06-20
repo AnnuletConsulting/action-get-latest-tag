@@ -1,7 +1,12 @@
-name: Actions Ecosystem Action Get Latest Tag
-description: Get a latest Git tag.
-author: Actions Ecosystem
+name: Action Get Latest Tag
+description: Get the latest Git tag, rewritten from the Actions Ecosystem tag of same name.
+author: Annulet Consulting
+
 inputs:
+  repo_dir:
+    description: If you used "with path" when you checked out the code, put the same directory here to get the correct version.
+    required: false
+    default: "."
   semver_only:
     description: Whether gets only a tag in the shape of semver. `v` prefix is accepted for tag names.
     required: false
@@ -17,9 +22,43 @@ inputs:
 outputs:
   tag:
     description: The latest tag. If no tag exists and `inputs.with_initial_version` == `false`, this value is `''`.
-runs:
-  using: docker
-  image: Dockerfile
+    value: ${{ steps.get-tag.outputs.tag }}
 branding:
   icon: bookmark
   color: green
+runs:
+  using: "composite"
+  steps:
+    - name: Install dependencies
+      id: get-tag
+      shell: bash
+      run: |
+        git config --global --add safe.directory /github/workspace
+
+        cd ${{ inputs.repo_dir }}
+        git fetch --tags
+        # This suppress an error occurred when the repository is a complete one.
+        git fetch --prune --unshallow || true
+
+        latest_tag=''
+
+        if [ "${{ inputs.semver_only }}" = 'false' ]; then
+          # Get a actual latest tag.
+          # If no tags found, supress an error. In such case stderr will be not stored in latest_tag variable so no additional logic is needed.
+          latest_tag=$(git describe --abbrev=0 --tags || true)
+        else
+          # Get a latest tag in the shape of semver.
+          for ref in $(git for-each-ref --sort=-creatordate --format '%(refname)' refs/tags); do
+            tag="${ref#refs/tags/}"
+            if echo "${tag}" | grep -Eq '^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+)?$'; then
+              latest_tag="${tag}"
+              break
+            fi
+          done
+        fi
+
+        if [ "${latest_tag}" = '' ] && [ "${{ inputs.with_initial_version }}" = 'true' ]; then
+          latest_tag="${{ inputs.initial_version }}"
+        fi
+
+        echo "tag=${latest_tag}" >> "$GITHUB_OUTPUT"
